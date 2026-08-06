@@ -1,21 +1,26 @@
 """
 คิวรีตาราง contacts ใน PostgreSQL เดียวกับที่ Lab QR Asset Tracker ใช้อยู่
-เชื่อมตรงด้วย psycopg2 (ไม่ผ่าน Prisma เพราะบอทฝั่งนี้เป็น Python)
+เชื่อมตรงด้วย psycopg (v3) — ไม่ผ่าน Prisma เพราะบอทฝั่งนี้เป็น Python
+
+หมายเหตุ: ใช้ psycopg เวอร์ชัน 3 ไม่ใช่ psycopg2 เพราะ psycopg2-binary ยังไม่มี
+wheel รองรับ Python 3.14 ที่ Render ใช้ (ลองแล้วเจอ ImportError: undefined symbol)
+psycopg3 มี wheel รองรับ Python 3.14 แล้ว ใช้แทนได้โดยไม่ต้องเปลี่ยนโครงสร้างโค้ดอื่น
 
 ต้องมีตาราง contacts อยู่แล้ว (ดูวิธีสร้างผ่าน Prisma migration ใน README)
 โครงสร้างที่คาดไว้:
   contacts(name text, phone text, email text, line_id text, role text, note text)
 """
 import os
-import psycopg2
-import psycopg2.extras
+import psycopg
+from psycopg.rows import dict_row
 
 
 def _connect():
     # sslmode=require ใส่ไว้เผื่อ connection string ไม่ได้ระบุมา
     # (Postgres แบบ cloud ส่วนใหญ่ เช่น Render/Supabase ต้องใช้ SSL)
     dsn = os.environ["DATABASE_URL"]
-    return psycopg2.connect(dsn, connect_timeout=10, sslmode=os.getenv("DB_SSLMODE", "require"))
+    sslmode = os.getenv("DB_SSLMODE", "require")
+    return psycopg.connect(dsn, connect_timeout=10, sslmode=sslmode, row_factory=dict_row)
 
 
 def search_contacts(query: str, limit: int = 5) -> list[dict]:
@@ -26,7 +31,7 @@ def search_contacts(query: str, limit: int = 5) -> list[dict]:
     """
     like = f"%{query}%"
     with _connect() as conn:
-        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT name, phone, email, line_id, role, note
@@ -37,4 +42,4 @@ def search_contacts(query: str, limit: int = 5) -> list[dict]:
                 """,
                 (like, like, like, limit),
             )
-            return [dict(row) for row in cur.fetchall()]
+            return cur.fetchall()
